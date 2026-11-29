@@ -8,7 +8,7 @@ Turn an Echo Show 8 (or any Android tablet) into a touch control desk for your h
 - **Top right: apps on your PC.** One tap opens Claude, ChatGPT, Terminal, Obsidian, or anything else you list. When one of them wants you (its taskbar button flashes, e.g. an answer is ready), its pad gets a small pulsing dot until you open it. Anything can also ping a pad with `POST /ping/<pad id>`.
 - **Middle: Claude usage.** Your 5-hour and weekly Claude plan usage, and when each one resets. Tap it for the full picture: every limit (model-specific ones appear when your plan has them), a 7-day chart, where this week's usage went, and usage credits. This is optional.
 - **Bottom: a clock, and what your PC is playing.** Tap the clock for **Hearth**, a cozy full-screen clock: light that follows the day, drifting embers, an analog clock, and the sun's (or moon's) path across today's sky. The cover picture, title and a progress line, with play/pause and 10-second skips. Tap the line to jump. Swipe left on the music card for the **lyrics**: the line being sung lights up and stays in view.
-- **Behind it all: a slowly turning galaxy.** Set `"home_background": "plain"` for the old plain background.
+- **Behind it all: a slowly turning galaxy.** Set `"home_background": "creation"` for two hands reaching in on black with a dewy apple turning between them (the keys, clock and usage panel go clear so it shows through; the music card stays as it is), or `"plain"` for the old plain background.
 - **Swipe left anywhere else for PC windows** (optional): move a window from your PC onto the deck, say Claude at work, and keep an eye on it while you use your main screen for something else.
 - **"Alexa, open sesame"** brings the deck back from the Alexa screen (Echo only, optional).
 
@@ -38,7 +38,7 @@ Turn an Echo Show 8 (or any Android tablet) into a touch control desk for your h
    - `calendars`: Google Calendar *secret iCal addresses*, if you want them (see below). Up to 4 get their own colour.
    - `claude_usage`: `false` hides the Claude usage panel.
    - `now_playing`: `false` stops the PC helper reading what's playing.
-   - `home_background`: `"plain"` swaps the turning galaxy for a still, plain background.
+   - `home_background`: `"galaxy"` (the default), `"creation"` (the hands and the turning apple), or `"plain"` (a still, plain background).
    - `pc_windows`: `true` turns on the PC windows page (see below). It's off unless you turn it on.
    - `spotify_client_id`: optional, see *Spotify* below.
    - `adb`: the full path to `adb.exe`, if it isn't on your PATH.
@@ -175,3 +175,5 @@ To turn it off, run `adb uninstall com.homedeck.opensesame`.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The apple in `creation-apple.mp4` is "Food Apple 01" by Oliver Harries from [Poly Haven](https://polyhaven.com/a/food_apple_01) (CC0), rendered in Blender with added water drops. The hands in `creation-hands.jpg` are AI-generated.
