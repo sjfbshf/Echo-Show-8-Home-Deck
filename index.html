@@ -55,7 +55,7 @@
   .tray.pc { justify-self: end; }
 
   /* a ping: the app on the PC wants you (an answer is ready, or it's your turn). A dot in the pad's own colour, with a
-     ring that keeps widening and fading. Silent, and gone once you open that app. */
+     ring that keeps widening and fading. Claude's pads also chime softly once; gone once you open that app. */
   .pad.ping::before { content: ""; position: absolute; top: 16px; right: 16px; width: 18px; height: 18px; border-radius: 50%;
                       background: var(--c); opacity: .7; animation: ping 1.8s ease-out infinite; will-change: transform, opacity; }
   .pad.ping::after { content: ""; position: absolute; top: 16px; right: 16px; width: 18px; height: 18px; border-radius: 50%;
@@ -527,7 +527,32 @@
   // pings ride along with the now-playing answer: pads whose app wants you get a pulsing dot
   function drawPings(list) {
     each(".pad[data-pad]", function (el) { el.classList.toggle("ping", list.indexOf(el.dataset.pad) >= 0); });
+    // a new Claude ping (the Claude app or Claude Code in Terminal) also makes a soft chime; ones already showing when
+    // the page opens stay silent
+    if (lastPings && list.some(function (p) { return CHIME[p] && lastPings.indexOf(p) < 0; })) chime();
+    lastPings = list;
   }
+  var CHIME = { claude: 1, terminal: 1 }, lastPings = null, audio = null;
+  function chime() {  // two quiet sine notes, made on the spot (no sound file)
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === "suspended") audio.resume();
+      var t = audio.currentTime + 0.03;
+      [[880, 0], [1318.5, 0.11]].forEach(function (n) {
+        var o = audio.createOscillator(), g = audio.createGain(), at = t + n[1];
+        o.type = "sine"; o.frequency.value = n[0];
+        g.gain.setValueAtTime(0.0001, at);  // fades in and out, so it never clicks
+        g.gain.exponentialRampToValueAtTime(0.12, at + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 0.6);
+        o.connect(g); g.connect(audio.destination);
+        o.start(at); o.stop(at + 0.65);
+      });
+    } catch (e) {}
+  }
+  // if the Echo wants a tap before sound can play, any tap on the deck allows it
+  document.addEventListener("pointerdown", function () {
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === "suspended") audio.resume(); } catch (e) {}
+  }, { passive: true });
   // tapping the usage panel opens the in-depth usage screen
   document.querySelector(".usage").addEventListener("click", function () { location.href = "usage.html"; });
   // tapping the time opens the cozy full-screen clock
