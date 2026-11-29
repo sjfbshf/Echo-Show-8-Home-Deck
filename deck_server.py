@@ -406,7 +406,10 @@ def claude_login():
     login = json.loads(CLAUDE_LOGIN.read_text(encoding="utf-8"))["claudeAiOauth"]
     if login["expiresAt"] / 1000 < time.time() + 600:
         # the sign-in lasts about 8 hours; "claude auth status" renews it (no model call, uses no Claude usage)
-        subprocess.run([CLAUDE_CLI, "auth", "status"], capture_output=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+        # without Claude's own settings: started from a Claude session, they tell it "the host renews", so it never does
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+        subprocess.run([CLAUDE_CLI, "auth", "status"], capture_output=True, timeout=60, env=env,
+                       stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         login = json.loads(CLAUDE_LOGIN.read_text(encoding="utf-8"))["claudeAiOauth"]
     return login["accessToken"]
 
