@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no">
+<title>PC windows</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;500;650&display=swap" rel="stylesheet">
+<script src="config.js"></script>
+<script src="alarm.js"></script>
+<style>
+  /* PC windows: move a window from the PC onto the deck, to keep an eye on it (say, Claude working) while you use the
+     PC for something else. Opened by swiping left on the deck. The helper takes the window off the PC's screen and
+     streams it here; "Send back" (or switching to it on the PC) puts it back where it was. Watch only: no typing. */
+  :root { --bg:#070b12; --card:#0e1520; --line:rgba(160,190,230,.12); --text:#eef2f8; --dim:#8a95aa; --faint:#5a6478;
+          --accent:#f2b84b; --ok:#5fd39a; --bad:#ff6b6b; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: radial-gradient(ellipse at 50% 40%, #0d1524 0%, var(--bg) 70%);
+    color: var(--text); font-family: "Sora", "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; gap: 18px; padding: 22px 26px; -webkit-user-select: none; user-select: none; touch-action: none;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .bar { display: flex; align-items: center; gap: 18px; flex: none; height: 60px; }
+  .btn { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 22px 0 18px; font-size: 18px; white-space: nowrap;
+         border: 1px solid var(--line); background: linear-gradient(170deg,#121b28,var(--card)); border-radius: 18px; }
+  .btn svg { width: 26px; height: 26px; }
+  .btn:active { border-color: var(--accent); }
+  .btn.back { color: var(--accent); border-color: rgba(242,184,75,.35); }
+  .title { font-size: 22px; font-weight: 500; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title small { font-size: 16px; font-weight: 300; color: var(--dim); margin-left: 10px; }
+  .side { margin-left: auto; font-size: 15px; color: var(--dim); white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+  .side i { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+
+  /* the list: one card per window on the PC's taskbar */
+  .list { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 132px; gap: 18px; align-content: start; overflow: hidden; }
+  .win { display: flex; align-items: center; gap: 18px; padding: 0 22px; text-align: left; border-radius: 24px; border: 1px solid var(--line);
+         background: linear-gradient(170deg, #142031, var(--card)); box-shadow: 0 10px 22px -14px #000; transition: transform .15s ease, border-color .2s ease; }
+  .win:active { transform: scale(.97); border-color: var(--accent); }
+  .win.here { border-color: rgba(242,184,75,.5); }
+  .ico { flex: none; width: 64px; height: 64px; border-radius: 18px; display: flex; align-items: center; justify-content: center;
+         background: rgba(160,190,230,.08); font-size: 28px; font-weight: 500; color: var(--dim); }
+  .ico img { width: 46px; height: 46px; object-fit: contain; }
+  .win b { display: block; font-size: 19px; font-weight: 500; }
+  .win span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; color: var(--dim); margin-top: 4px; line-height: 1.35; }
+  .win em { font-style: normal; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+  .win.here em { color: var(--accent); }
+  .note { flex: none; font-size: 14px; color: var(--faint); line-height: 1.5; text-align: center; }
+  .msg { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 20px; color: var(--dim); padding: 0 80px; line-height: 1.5; }
+
+  /* the window itself, as large as fits */
+  .view { flex: 1; min-height: 0; position: relative; border-radius: 18px; overflow: hidden; background: #000; border: 1px solid var(--line); }
+  .view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .view .msg { position: absolute; inset: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <button class="btn" id="home" aria-label="Back to deck">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>Deck
+    </button>
+    <div class="title" id="title">PC windows</div>
+    <div class="side" id="side"></div>
+    <button class="btn back" id="back" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>Send back to PC
+    </button>
+  </div>
+  <div class="list" id="list"></div>
+  <div class="msg" id="msg" hidden></div>
+  <div class="note" id="note">Tap a window to move it here. It leaves your PC screen until you send it back, switch to it on the PC, or a minute after you leave this page.</div>
+  <div class="view" id="view" hidden><img id="live" alt=""><div class="msg" id="viewMsg" hidden></div></div>
+
+<script>
+  var DECK = window.DECK || {}, K = "k=" + encodeURIComponent(DECK.key), WATCH = null, NAMES = {}, misses = 0;
+  var $ = function (id) { return document.getElementById(id); };
+  function get(path) {  // a PC that's off never answers, so give up after 4 s
+    var stop = new AbortController(); setTimeout(function () { stop.abort(); }, 4000);
+    return fetch(DECK.pc + path + (path.indexOf("?") < 0 ? "?" : "&") + K, { signal: stop.signal });
+  }
+  function esc(t) { return String(t).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function say(text) { $("msg").hidden = !text; $("msg").textContent = text || ""; $("list").hidden = !!text; }
+
+  function drawList(d) {
+    var html = d.windows.map(function (w) {
+      NAMES[w.id] = w;
+      var ico = w.icon ? "<img src='" + esc(w.icon) + "' alt=''>" : esc(w.app.charAt(0));
+      var tag = w.id === d.here ? "On the deck" : w.min ? "Minimized" : "";
+      return "<button class='win" + (w.id === d.here ? " here" : "") + "' data-id='" + w.id + "'><div class='ico'>" + ico + "</div><div style='min-width:0'>"
+        + (tag ? "<em>" + tag + "</em>" : "") + "<b>" + esc(w.app) + "</b><span>" + esc(w.title) + "</span></div></button>";
+    }).join("");
+    if ($("list").__was !== html) { $("list").__was = html; $("list").innerHTML = html; }
+    say(d.windows.length ? "" : "No windows open on your PC.");
+  }
+  function loadList() {
+    if (WATCH) return;
+    get("/windows").then(function (r) {
+      if (r.status === 501 || r.status === 403) return r.text().then(function (t) { say(t); });  // Pillow missing, or the page is off
+      if (!r.ok) throw r;
+      return r.json().then(function (d) {
+        misses = 0; drawList(d);
+        if (!loadList.done && d.here && NAMES[d.here]) watch(d.here);  // came back within the minute: still here
+        loadList.done = true;
+      });
+    }).catch(function () { if (++misses >= 2) say("Can't reach your PC. Is it on?"); });
+  }
+  $("list").addEventListener("click", function (e) {
+    var b = e.target.closest(".win");
+    if (b) watch(+b.dataset.id);
+  });
+
+  // watching: the picture is a live stream (a new frame each time the window changes); a check every 2 s notices
+  // when the window has gone back to the PC
+  function watch(id) {
+    var w = NAMES[id] || { app: "Window", title: "" };
+    WATCH = id;
+    $("title").innerHTML = esc(w.app) + (w.title ? "<small>" + esc(w.title) + "</small>" : "");
+    $("list").hidden = $("note").hidden = $("msg").hidden = true;
+    $("view").hidden = $("back").hidden = false;
+    $("viewMsg").hidden = false; $("viewMsg").textContent = "Moving it here…";
+    $("live").onload = function () { $("viewMsg").hidden = true; $("side").innerHTML = "<i></i>Live"; };
+    $("live").onerror = function () { if (WATCH === id) check(); };
+    $("live").src = DECK.pc + "/window/stream?id=" + id + "&" + K + "&t=" + Date.now();
+  }
+  function check() {
+    if (!WATCH) return;
+    var id = WATCH;
+    get("/windows").then(function (r) { return r.json(); }).then(function (d) {
+      if (WATCH === id && d.here !== id) stopWatching("It went back to your PC.");
+    }).catch(function () { if (WATCH === id) { $("side").textContent = "Can't reach your PC"; } });
+  }
+  function stopWatching(why) {
+    WATCH = null;
+    $("live").onload = $("live").onerror = null; $("live").removeAttribute("src");  // closes the stream
+    $("view").hidden = $("back").hidden = true; $("note").hidden = false;
+    $("title").textContent = "PC windows"; $("side").textContent = why || "";
+    setTimeout(function () { if (!WATCH) $("side").textContent = ""; }, 4000);
+    loadList();
+  }
+  $("back").onclick = function () {
+    var stop = new AbortController(); setTimeout(function () { stop.abort(); }, 4000);
+    fetch(DECK.pc + "/window/back?" + K, { method: "POST", signal: stop.signal }).catch(function () {});
+    stopWatching("Sent back to your PC.");
+  };
+  $("home").onclick = function () { location.href = "index.html"; };
+
+  // swipe right: back to the deck (the window stays here for a minute, then goes back by itself)
+  var x0 = null, y0 = 0;
+  document.addEventListener("pointerdown", function (e) { x0 = e.clientX; y0 = e.clientY; });
+  document.addEventListener("pointerup", function (e) {
+    if (x0 == null) return;
+    var dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
+    if (dx > 70 && dx > 1.6 * Math.abs(dy)) location.href = "index.html";
+  });
+  document.addEventListener("pointercancel", function () { x0 = null; });
+
+  function fit() {  // designed at 1280x800, shrunk to fit (the Echo reports ~853x533)
+    var s = document.body.style, z = Math.min(innerWidth / 1280, innerHeight / 800);
+    s.zoom = z < 1 ? z : ""; s.width = z < 1 ? "1280px" : ""; s.height = z < 1 ? "800px" : "";
+  }
+  fit(); addEventListener("resize", fit);
+  loadList(); setInterval(loadList, 3000); setInterval(check, 2000);
+</script>
+</body>
+</html>

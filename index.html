@@ -41,6 +41,7 @@
     padding: 32px;
     overflow: hidden;
     -webkit-user-select: none; user-select: none;
+    touch-action: none;  /* nothing scrolls here: sideways swipes are the deck's own (lyrics, PC windows) */
   }
 
   /* trays: a sunken plate holding a 2x2 block of keys */
@@ -241,10 +242,71 @@
   .meter .reset span { display: block; font-size: 13px; color: var(--dim); margin-top: 3px; }
   .usage .old { font-size: 12px; color: var(--dim); text-align: center; min-height: 15px; }
 
-  @media (prefers-reduced-motion: reduce) { .pad, .key, .minute i, .status { transition: none; animation: none; } }
+  /* lyrics: swipe left in the full-screen player (or on the music card) and the cover steps aside for the words.
+     The line being sung is lit and kept in view; swipe right (or tap the dots) to go back. From LRCLIB, via the PC helper. */
+  .hud-dots { position: absolute; left: 50%; top: 22px; z-index: 2; display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 18px;
+              transform: translateX(-50%); background: none; border: 0; cursor: pointer; }
+  .hud-dots i { width: 9px; height: 9px; border-radius: 5px; background: rgba(255,255,255,.3); transition: width .25s ease, background .25s ease; }
+  .hud:not(.lyr) .hud-dots i:first-child, .hud.lyr .hud-dots i:last-child { width: 28px; background: rgba(255,255,255,.85); }
+  .hud.lyr .hud-art { transform: scale(.7037); }  /* 540 -> 380 px, from its top-left corner */
+  .hud.open.swap .hud-ctl { opacity: 0; transition: opacity .12s ease; }
+  .hud.lyr .hud-ctl { left: 70px; right: auto; width: 380px; top: 500px; height: 270px; justify-content: flex-start; gap: 8px; transform: none; }
+  .hud.lyr .hud-from { display: none; }
+  .hud.lyr .hud-title { font-size: 26px; -webkit-line-clamp: 1; }
+  .hud.lyr .hud-who { font-size: 18px; margin-bottom: 10px; }
+  .hud.lyr .keys { gap: 8px; margin-top: 12px; }
+  .hud.lyr .key { height: 66px; border-radius: 18px; }
+  .hud.lyr .key svg { width: 30px; height: 30px; }
+  .hud-lyr { position: absolute; left: 520px; right: 50px; top: 90px; bottom: 24px; z-index: 1; overflow: hidden; touch-action: pan-y;
+             opacity: 0; visibility: hidden; transition: opacity .25s ease, visibility 0s .25s;
+             -webkit-mask-image: linear-gradient(transparent, #000 13%, #000 80%, transparent); mask-image: linear-gradient(transparent, #000 13%, #000 80%, transparent); }
+  .hud.lyr .hud-lyr { opacity: 1; visibility: visible; transition: opacity .35s ease .12s; }
+  .hud-lyr.plain { overflow-y: auto; }
+  .lyr-list { padding: 60px 10px 200px; transition: transform .7s cubic-bezier(.2,.8,.2,1); will-change: transform; }
+  .hud-lyr.plain .lyr-list { transform: none !important; }
+  .lyr-list p { font-size: 36px; font-weight: 650; line-height: 1.22; letter-spacing: -.01em; margin-bottom: 22px; color: rgba(238,242,248,.32); transition: color .4s ease; }
+  .lyr-list p.now { color: #fff; }
+  .hud-lyr.plain p { font-size: 30px; margin-bottom: 10px; color: rgba(238,242,248,.86); min-height: 20px; }
+  .lyr-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 40px;
+             font-size: 26px; color: rgba(238,242,248,.62); }
+  .lyr-msg:empty { display: none; }
+
+  /* galaxy: a slowly turning star sky behind the deck. Each part is a picture drawn once, then only turned, moved or
+     faded by the graphics chip (transform/opacity), so it costs next to nothing per frame.
+     "home_background": "plain" in settings.json brings back the old plain background. */
+  body.galaxy { background: radial-gradient(ellipse at 50% 45%, #0a1122 0%, #03050a 75%); }
+  /* the panels turn a little glassy so the sky shows through them */
+  body.galaxy .panel, body.galaxy .usage { background: linear-gradient(170deg, rgba(18,27,40,.76), rgba(14,21,32,.8)); }
+  body.galaxy .tray { background: rgba(4,7,12,.32); }
+  .sky { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .sky canvas { position: absolute; display: block; }
+  .sky .wheel { position: absolute; left: 50%; top: 50%; width: 1600px; height: 1600px; margin: -800px; animation: spin 1100s linear infinite; will-change: transform; }
+  .sky .wheel canvas { inset: 0; width: 100%; height: 100%; }
+  /* the twinkling stars are tiny dots of their own (a full-screen twinkle layer cost the Echo ~6 ms a frame) */
+  .sky .tw { position: absolute; width: 26px; height: 26px; margin: -13px; border-radius: 50%; animation: tw 3.4s ease-in-out infinite alternate; will-change: opacity;
+             background: radial-gradient(circle, #fff 0, #fff 1.6px, rgba(215,228,255,.55) 2.4px, rgba(215,228,255,.12) 6px, rgba(215,228,255,0) 13px); }
+  .sky .meteor { position: absolute; width: 190px; height: 2px; border-radius: 2px; opacity: 0; transform-origin: 100% 50%;
+                 background: linear-gradient(90deg, rgba(190,215,255,0), rgba(235,242,255,.95)); animation: meteor 17s linear infinite; will-change: transform, opacity; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes tw { from { opacity: .12; } to { opacity: 1; } }
+  @keyframes meteor { 0% { opacity: 0; transform: rotate(24deg) translateX(0); } 1.2% { opacity: 1; } 5.5% { opacity: 0; transform: rotate(24deg) translateX(600px); }
+                      100% { opacity: 0; transform: rotate(24deg) translateX(600px); } }
+  /* a slim handle on the right edge: tap it (or swipe left anywhere) for the PC windows page */
+  .edge[hidden] { display: none; }
+  .edge { position: absolute; right: 0; top: 226px; width: 34px; height: 120px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .edge::after { content: ""; width: 6px; height: 72px; border-radius: 3px; background: rgba(160,190,230,.28); }
+  .edge:active::after { background: var(--accent); }
+
+  @media (prefers-reduced-motion: reduce) { .pad, .key, .minute i, .status, .sky * { transition: none; animation: none; } }
 </style>
 </head>
 <body>
+
+<div class="sky" id="sky" aria-hidden="true">
+  <div class="wheel"><canvas class="stars"></canvas></div>
+  <i class="meteor"></i>
+</div>
+<div class="edge" id="edge" role="button" aria-label="PC windows"></div>
 
 <div class="tray echo" id="left" aria-label="On this screen"></div>
 <div class="tray pc" id="right" aria-label="On my PC"></div>
@@ -288,6 +350,8 @@
 <div class="hud idle" id="hud" hidden>
   <div class="hud-bg" id="hudBg"><canvas width="24" height="15"></canvas></div>
   <button class="hud-back" id="hudBack" aria-label="Back to deck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>Back</button>
+  <button class="hud-dots" id="hudDots" aria-label="Switch between player and lyrics"><i></i><i></i></button>
+  <div class="hud-lyr" id="lyrBox"><div class="lyr-list" id="lyrList"></div><div class="lyr-msg" id="lyrMsg"></div></div>
   <div class="hud-art" id="hudArt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><img class="np-img" alt=""></div>
   <div class="hud-ctl">
     <div class="hud-from"><span class="lv"><i></i><i></i><i></i></span><span id="hudFrom"></span></div>
@@ -433,6 +497,63 @@
       });
     }
     if (!on && !hud.hidden) closeHud();  // nothing playing any more: back to the deck
+    if (on && !hud.hidden && hud.classList.contains("lyr")) { loadLyrics(); drawLyrics(dragAt != null ? dragAt : npNow()); }
+  }
+
+  // lyrics: asked from the PC helper once per song (it asks LRCLIB); a failed ask is tried again after 30 s
+  var LY = { key: null, data: null, at: 0, line: -2 }, lyrBox = document.getElementById("lyrBox"), lyrList = document.getElementById("lyrList");
+  function esc(t) { return String(t).replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
+  function loadLyrics() {
+    var n = NP, key = n.artist + "|" + n.title;
+    if (LY.key === key && (LY.data || Date.now() - LY.at < 30000)) return;
+    LY = { key: key, data: null, at: Date.now(), line: -2 };
+    showLyrics(null, LY.key === lyrBox.__key ? "Couldn't reach the lyrics. Trying again…" : "Finding the words…");
+    lyrBox.__key = key;
+    var stop = new AbortController(); setTimeout(function () { stop.abort(); }, 15000);
+    fetch(DECK.pc + "/lyrics?k=" + encodeURIComponent(DECK.key) + "&artist=" + encodeURIComponent(n.artist || "") + "&title=" + encodeURIComponent(n.title)
+          + "&len=" + (n.length || 0), { signal: stop.signal })
+      .then(function (r) { if (!r.ok) throw r; return r.json(); })
+      .then(function (d) { if (LY.key === key) { LY.data = d; showLyrics(d); drawNow(); } })
+      .catch(function () { if (LY.key === key) { LY.at = Date.now(); showLyrics(null, "Couldn't reach the lyrics. Trying again soon."); } });
+  }
+  function showLyrics(d, msg) {
+    var timed = !!(d && d.synced && d.synced.length);
+    if (d && d.instrumental) msg = "Instrumental";
+    else if (d && !timed && !d.plain) msg = "No lyrics found for this song";
+    var lines = msg ? [] : timed ? d.synced.map(function (x) { return x[1] || "♪"; }) : d.plain.split("\n");
+    lyrBox.classList.toggle("plain", !msg && !timed);
+    document.getElementById("lyrMsg").textContent = msg || "";
+    lyrList.innerHTML = lines.map(function (t) { return "<p>" + esc(t) + "</p>"; }).join("");
+    lyrList.style.transform = ""; lyrBox.scrollTop = 0; LY.line = -2;
+  }
+  function drawLyrics(at) {  // lights the line being sung and slides it to just above the middle
+    var s = LY.data && LY.data.synced;
+    if (!s || !s.length) return;
+    var i = -1;
+    while (i + 1 < s.length && s[i + 1][0] <= at + 0.3) i++;
+    if (i === LY.line) return;
+    var ps = lyrList.children;
+    if (ps[LY.line]) ps[LY.line].classList.remove("now");
+    if (ps[i]) ps[i].classList.add("now");
+    LY.line = i;
+    var p = ps[Math.max(0, i)];
+    if (p) lyrList.style.transform = "translateY(" + Math.round(lyrBox.clientHeight * 0.38 - p.offsetTop - p.offsetHeight / 2) + "px)";
+  }
+  function setLyr(on) {
+    if (hud.classList.contains("lyr") === on) return;
+    hud.classList.add("swap");  // the keys fade out, move, and fade back in
+    setTimeout(function () { hud.classList.toggle("lyr", on); hud.classList.remove("swap"); LY.line = -2; drawNow(); }, 130);
+  }
+  // a sideways swipe on el calls f(-1) for left, f(1) for right; swipes that start on a key or the line don't count
+  function onSwipe(el, f, skip) {
+    var x0 = null, y0 = 0;
+    el.addEventListener("pointerdown", function (e) { x0 = e.target.closest(skip) ? null : e.clientX; y0 = e.clientY; });
+    el.addEventListener("pointerup", function (e) {
+      if (x0 == null) return;
+      var dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
+      if (Math.abs(dx) > 70 && Math.abs(dx) > 1.6 * Math.abs(dy)) f(dx < 0 ? -1 : 1);
+    });
+    el.addEventListener("pointercancel", function () { x0 = null; });
   }
   // draws the cover into a tiny canvas, cropped to fill it like "cover" (for the blurred backgrounds)
   function shrink(img, c) {
@@ -506,9 +627,10 @@
     var a = document.getElementById("cardArt"), b = document.getElementById("hudArt"), p = spot(a), q = spot(b);
     return "translate(" + (p.x - q.x) + "px," + (p.y - q.y) + "px) scale(" + a.offsetWidth / b.offsetWidth + ")";
   }
-  function openHud() {
+  function openHud(lyr) {
     if (!NP || !NP.title || !hud.hidden) return;
     var big = document.getElementById("hudArt");
+    hud.classList.toggle("lyr", !!lyr); LY.line = -2;
     hud.hidden = false; big.style.transform = fromCard();
     void hud.offsetWidth;  // lay it out at the card's spot first, so the growing is animated
     hud.classList.add("open"); big.style.transform = "";
@@ -519,8 +641,17 @@
     hud.classList.remove("open"); big.style.transition = "transform .3s cubic-bezier(.4,0,.2,1), filter .6s ease"; big.style.transform = fromCard();
     setTimeout(function () { hud.hidden = true; big.style.transition = ""; big.style.transform = ""; }, 300);
   }
-  document.getElementById("cardArt").onclick = openHud;
+  document.getElementById("cardArt").onclick = function () { openHud(false); };
   document.getElementById("hudBack").onclick = closeHud;
+  document.getElementById("hudDots").onclick = function () { setLyr(!hud.classList.contains("lyr")); };
+  var SKIP = ".keys, .np-seek, .hud-back, .hud-dots";
+  onSwipe(hud, function (d) { setLyr(d < 0); }, SKIP);
+  onSwipe(mediaEl, function (d) { if (d < 0) openHud(true); }, SKIP);  // swipe left on the music card: straight to the lyrics
+  // swipe left anywhere else on the deck (or tap the handle on the right edge): the PC windows page
+  if (DECK.windows) {  // only with "pc_windows": true in settings.json
+    onSwipe(document.body, function (d) { if (d < 0) location.href = "window.html"; }, SKIP + ", .media, .hud");
+    document.getElementById("edge").onclick = function () { location.href = "window.html"; };
+  } else document.getElementById("edge").hidden = true;
   hud.addEventListener("click", function (e) { if (e.target === hud || e.target === document.getElementById("hudBg")) closeHud(); });
   loadNow(); setInterval(loadNow, 1000); setInterval(drawNow, 250);
 
@@ -568,6 +699,62 @@
   }
   fit();
   addEventListener("resize", fit);
+
+  // the galaxy: painted once here, then only turned and faded by CSS. Stars crowd along a soft band (the galaxy's
+  // disc), with dust clouds in the deck's own colours; a few bright stars twinkle and a shooting star passes now and then.
+  (function () {
+    var sky = document.getElementById("sky");
+    if (DECK.background === "plain") { sky.parentNode.removeChild(sky); return; }
+    document.body.classList.add("galaxy");
+    // drawn at the screen's real pixel size (the deck is zoomed to fit), so stars stay crisp without wasting memory
+    var px = Math.min(2, (parseFloat(document.body.style.zoom) || 1) * (window.devicePixelRatio || 1));
+    var R = Math.random, band = function () { return (R() + R() + R() - 1.5) / 1.5; };  // -1..1, mostly near 0
+    function star(g, x, y, r, a, hue) {
+      g.globalAlpha = a; g.fillStyle = hue;
+      g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
+    }
+    function onBand(size, spread) {  // a point near the diagonal band through the middle
+      var t = R() * 1.3 - 0.15, off = band() * spread;
+      return [size * (0.08 + 0.84 * t) + off * 0.45, size * (0.8 - 0.6 * t) + off];
+    }
+    var COLD = ["#ffffff", "#dfe8ff", "#c7d6ff", "#eef2f8"], WARM = ["#ffe2b8", "#ffd1a1", "#f2b84b"];
+    function hue() { return R() < 0.1 ? WARM[R() * WARM.length | 0] : COLD[R() * COLD.length | 0]; }
+
+    var st = sky.querySelector(".stars"), S = 1600, n = Math.round(S * px);
+    st.width = st.height = n;
+    var g = st.getContext("2d");
+    g.scale(px, px);
+    // the band's glow: soft blobs in deep blue and violet, with a little of the deck's amber near the core
+    for (var i = 0; i < 95; i++) {
+      var p = onBand(S, 150), rad = 60 + R() * 170, col = R() < 0.5 ? "70,90,190" : R() < 0.8 ? "110,70,190" : "242,160,80";
+      var gr = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], rad);
+      gr.addColorStop(0, "rgba(" + col + "," + (col[0] === "2" ? 0.08 : 0.16) + ")"); gr.addColorStop(1, "rgba(" + col + ",0)");
+      g.globalAlpha = 1; g.fillStyle = gr; g.fillRect(p[0] - rad, p[1] - rad, rad * 2, rad * 2);
+    }
+    for (i = 0; i < 1500; i++) star(g, R() * S, R() * S, 0.4 + R() * 0.8, 0.35 + R() * 0.6, hue());  // the whole sky
+    for (i = 0; i < 1300; i++) { p = onBand(S, 130); star(g, p[0], p[1], 0.3 + R() * 0.6, 0.3 + R() * 0.6, hue()); }  // crowded band
+
+    // colour clouds in the deck's own tones (violet, blue, coral, teal), turning with the stars
+    [[0.3, 0.3, 380, "90,60,180"], [0.72, 0.62, 420, "40,110,200"], [0.62, 0.2, 260, "217,119,87"], [0.28, 0.72, 320, "30,140,160"]].forEach(function (b) {
+      var gr = g.createRadialGradient(b[0] * S, b[1] * S, 0, b[0] * S, b[1] * S, b[2]);
+      gr.addColorStop(0, "rgba(" + b[3] + ",.22)"); gr.addColorStop(1, "rgba(" + b[3] + ",0)");
+      g.globalAlpha = 1; g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    });
+    // twinkling stars, kept to the middle of the sky so most of them are on screen as it turns
+    var wheel = sky.querySelector(".wheel");
+    for (i = 0; i < 16; i++) {
+      var a = R() * 6.2832, d = 120 + R() * 520, tw = document.createElement("i");
+      tw.className = "tw";
+      tw.style.left = (800 + Math.cos(a) * d) + "px"; tw.style.top = (800 + Math.sin(a) * d) + "px";
+      tw.style.animationDuration = (2.6 + R() * 3) + "s"; tw.style.animationDelay = (-R() * 5) + "s";
+      wheel.appendChild(tw);
+    }
+
+    // the shooting star starts somewhere new each time round
+    var met = sky.querySelector(".meteor");
+    function aim() { met.style.left = (5 + R() * 55) + "%"; met.style.top = (4 + R() * 38) + "%"; }
+    aim(); met.addEventListener("animationiteration", aim);
+  })();
 
   // timer and alarm keep running here after leaving the timer page
   var alarmJs = document.createElement("script");

@@ -23,7 +23,7 @@ if not ADB:
 ECHO_DIR = "/sdcard/Android/data/de.ozerov.fully/files/home-deck"  # Fully's own folder: readable without extra permissions
 START_URL = f"file://{ECHO_DIR}/index.html"
 PREFS = "/data/data/de.ozerov.fully/shared_prefs/de.ozerov.fully_preferences.xml"
-PAGES = ["index.html", "timer.html", "weather.html", "calendar.html", "google.html", "alarm.js", "wheel.js", "clock.html", "usage.html"]
+PAGES = ["index.html", "timer.html", "weather.html", "calendar.html", "google.html", "alarm.js", "wheel.js", "clock.html", "usage.html", "window.html"]
 if SETTINGS_FILE.name != "settings.json":
     print("No settings.json yet, so using settings.example.json. Copy it to settings.json and fill in your own place.")
 
@@ -36,7 +36,8 @@ def main():
     cals = [c for c in SETTINGS.get("calendars", []) if c.startswith("https://")]
     pads = {side: [{k: (True if k == "pc" else v) for k, v in p.items()} for p in PADS[side]] for side in ("left", "right")}  # the PC commands stay on the PC
     config = {"pc": f"http://{lan_ip()}:{PORT}", "key": KEY, "calendars": cals,
-              "weather": SETTINGS.get("weather"), "usage": SETTINGS.get("claude_usage", True)}
+              "weather": SETTINGS.get("weather"), "usage": SETTINGS.get("claude_usage", True),
+              "background": SETTINGS.get("home_background", "galaxy"), "windows": SETTINGS.get("pc_windows", False)}
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "config.js").write_text("window.DECK = " + json.dumps(config) + ";\n", encoding="utf-8")
