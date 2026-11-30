@@ -9,7 +9,6 @@ Turn an Echo Show 8 (or any Android tablet) into a touch control desk for your h
 - **Middle: Claude usage.** Your 5-hour and weekly Claude plan usage, and when each one resets. Tap it for the full picture: every limit (model-specific ones appear when your plan has them), a 7-day chart, where this week's usage went, and usage credits. This is optional.
 - **Bottom: a clock, and what your PC is playing.** Tap the clock for **Hearth**, a cozy full-screen clock: light that follows the day, drifting embers, an analog clock, and the sun's (or moon's) path across today's sky. The cover picture, title and a progress line, with play/pause and 10-second skips. Tap the line to jump. Swipe left on the music card for the **lyrics**: the line being sung lights up and stays in view.
 - **Behind it all: a slowly turning galaxy.** Set `"home_background": "creation"` for two hands reaching in on black with a dewy apple turning between them (the keys, clock and usage panel go clear so it shows through; the music card stays as it is), or `"plain"` for the old plain background.
-- **Swipe left anywhere else for PC windows** (optional): move a window from your PC onto the deck, say Claude at work, and keep an eye on it while you use your main screen for something else.
 - **"Alexa, open sesame"** brings the deck back from the Alexa screen (Echo only, optional).
 
 | Weather | Calendar | Timer & alarm |
@@ -22,7 +21,7 @@ Turn an Echo Show 8 (or any Android tablet) into a touch control desk for your h
 
 ## What you need
 
-- **A Windows PC** with [Python 3.10+](https://www.python.org/downloads/). Nothing else needs installing, except [Pillow](https://pypi.org/project/pillow/) (`pip install pillow`) if you want the PC windows page.
+- **A Windows PC** with [Python 3.10+](https://www.python.org/downloads/). Nothing else needs installing.
 - **A screen:**
   - **Any Android tablet** works: just install Fully Kiosk Browser and the deck runs.
   - **An Echo Show 8 (2nd gen)** has to be unlocked and rooted first. This is risky and could brick it. It isn't covered here: see the *saiyaku-athena* thread by R0rt1z2 on XDA Forums, and only do it if you're OK losing the device.
@@ -39,7 +38,6 @@ Turn an Echo Show 8 (or any Android tablet) into a touch control desk for your h
    - `claude_usage`: `false` hides the Claude usage panel.
    - `now_playing`: `false` stops the PC helper reading what's playing.
    - `home_background`: `"galaxy"` (the default), `"creation"` (the hands and the turning apple), or `"plain"` (a still, plain background).
-   - `pc_windows`: `true` turns on the PC windows page (see below). It's off unless you turn it on.
    - `spotify_client_id`: optional, see *Spotify* below.
    - `adb`: the full path to `adb.exe`, if it isn't on your PATH.
 3. **Choose your PC apps** in `pads.json`.
@@ -101,16 +99,6 @@ The card at the bottom right shows what your PC is playing: anything that appear
 - **Some Spotify installs don't share what they play with Windows.** The card then reads the song from Spotify's window title instead, and looks up the album cover and song length with Deezer's or Apple's free music search. It only uses them when the song name matches exactly, so some songs show none. The position is the helper's own estimate (shown with a "~"), since it can't see jumps you make in Spotify.
 - **How it works:** `nowplaying.ps1` reads Windows' media controls about once a second. The PC helper starts it, and it needs nothing installed.
 
-### PC windows (optional)
-
-Swipe left on the deck (or tap the handle on its right edge) for a list of the windows open on your PC. Tap one and it moves onto the deck, live: handy for watching Claude work while you do something else.
-
-- **Turn it on** with `"pc_windows": true` in `settings.json`, and install Pillow on the PC (`pip install pillow`). Restart the helper.
-- **Where the window goes:** apps like Claude, Chrome or Brave stop drawing while another window covers them, and a minimized window draws nothing. So the helper moves the window just past the right edge of your screen, with one pixel left showing, where it keeps drawing.
-- **It comes back** to exactly where it was when you tap **Send back to PC**, when you click it on the taskbar or Alt-Tab to it, a minute after you leave the page, or when the helper starts again after a crash.
-- **Watch only:** you can't type or click in it from the deck.
-- **Wi-Fi:** a new picture is sent only when the window changes (at most 4 a second). A still window sends almost nothing; Claude working sent about 0.4 Mbit/s in testing.
-
 ### Spotify (optional)
 
 Without this, a Spotify that doesn't share with Windows gets an estimated position and can't be dragged. Connecting Spotify's official Web API gives exact times, Spotify's own cover, and dragging through songs. Dragging needs Spotify Premium.
@@ -164,7 +152,7 @@ To turn it off, run `adb uninstall com.homedeck.opensesame`.
 ## Safety notes
 
 - **Your private files live outside the code folder,** in `%USERPROFILE%\.homedeck\`: the deck key, the Spotify sign-in, Claude usage, the log and your `settings.json` if you put it there. So they're never uploaded with the code, and OneDrive or Dropbox don't copy them to the cloud if the code folder is synced. Never share them.
-- Anyone on your Wi-Fi who learns the key could open the listed apps, see what's playing and control it. With `pc_windows` on, they could also see any window open on your PC. That's why it's off unless you turn it on.
+- Anyone on your Wi-Fi who learns the key could open the listed apps, see what's playing and control it.
 - The screen talks to the PC over plain HTTP on your home network, so only use it on a Wi-Fi you trust, and allow the helper on **private** networks only.
 - The key is also saved on the screen (in `config.js`, in Fully's folder).
 - The pages load fonts from Google Fonts and logos from Iconify, so those services see your IP address when a page opens.

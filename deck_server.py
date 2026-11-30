@@ -9,7 +9,6 @@ Run:  python deck_server.py
 (At login it starts hidden via a Startup shortcut; its log is then %USERPROFILE%\.homedeck\deck.log.)
 """
 import ctypes
-import io
 import json
 import os
 import re
@@ -817,212 +816,6 @@ def lyrics_for(artist, title, length):
     return answer
 
 
-# The deck's window page: a PC window "moved" onto the deck. The helper parks it just past the right edge of the
-# screen with one pixel left showing (Chromium apps like Claude stop drawing when fully covered, and a minimised window
-# draws nothing), takes pictures of it and streams them to the deck. Sending it back puts it exactly where it was.
-# It also goes back by itself when you switch to it on the PC, a minute after the deck stops watching, or when the
-# helper starts again after a crash (parked.json remembers where it was).
-try:
-    from PIL import Image  # shortcut: the window page needs Pillow (pip install pillow); the rest of the deck doesn't
-except ImportError:
-    Image = None
-
-
-class _Placement(ctypes.Structure):
-    _fields_ = [("length", _wt.UINT), ("flags", _wt.UINT), ("showCmd", _wt.UINT), ("ptMin", _wt.POINT),
-                ("ptMax", _wt.POINT), ("rc", _wt.RECT)]
-
-
-_g32 = ctypes.windll.gdi32
-for _f, _args in {"GetWindowPlacement": [_wt.HWND, ctypes.POINTER(_Placement)], "SetWindowPlacement": [_wt.HWND, ctypes.POINTER(_Placement)],
-                  "GetWindowRect": [_wt.HWND, ctypes.POINTER(_wt.RECT)], "PrintWindow": [_wt.HWND, _wt.HDC, _wt.UINT],
-                  "GetWindowDC": [_wt.HWND], "ReleaseDC": [_wt.HWND, _wt.HDC], "IsWindow": [_wt.HWND], "GetDpiForWindow": [_wt.HWND],
-                  "GetWindowTextW": [_wt.HWND, _wt.LPWSTR, ctypes.c_int], "SetThreadDpiAwarenessContext": [ctypes.c_void_p]}.items():
-    getattr(_u32, _f).argtypes = _args
-_u32.GetWindowDC.restype = _wt.HDC
-_u32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
-for _f, _args, _res in [("CreateCompatibleDC", [_wt.HDC], _wt.HDC), ("CreateCompatibleBitmap", [_wt.HDC, ctypes.c_int, ctypes.c_int], _wt.HBITMAP),
-                        ("SelectObject", [_wt.HDC, _wt.HGDIOBJ], _wt.HGDIOBJ), ("GetBitmapBits", [_wt.HBITMAP, ctypes.c_long, ctypes.c_void_p], ctypes.c_long),
-                        ("DeleteObject", [_wt.HGDIOBJ], _wt.BOOL), ("DeleteDC", [_wt.HDC], _wt.BOOL)]:
-    getattr(_g32, _f).argtypes, getattr(_g32, _f).restype = _args, _res
-APP_NAMES = {"claude.exe": "Claude", "chatgpt.exe": "ChatGPT", "brave.exe": "Brave", "chrome.exe": "Chrome", "msedge.exe": "Edge",
-             "firefox.exe": "Firefox", "windowsterminal.exe": "Terminal", "obsidian.exe": "Obsidian", "code.exe": "VS Code",
-             "explorer.exe": "File Explorer", "spotify.exe": "Spotify", "discord.exe": "Discord", "notepad.exe": "Notepad"}
-APP_ICONS = {"brave.exe": "logos/brave", "chrome.exe": "logos/chrome", "msedge.exe": "logos/microsoft-edge", "firefox.exe": "logos/firefox",
-             "code.exe": "logos/visual-studio-code", "spotify.exe": "logos/spotify-icon", "discord.exe": "logos/discord-icon",
-             "explorer.exe": "flat-color-icons/folder"}  # for apps that aren't pads (pads use their own icon)
-SKIP_EXES = {"textinputhost.exe", "pythonw.exe", "python.exe"}  # the touch keyboard host, and this helper
-PARK = {"hwnd": None, "place": None, "rect": None, "exe": "", "watchers": 0, "left": 0.0, "was_front": False, "topmost": False}
-PARK_LOCK = threading.Lock()
-PARK_FILE = DATA / "parked.json"
-PARK_W, PARK_H = 1120, 700  # the deck's shape (16:10), a little smaller than the screen so the text comes out bigger
-
-
-def _dpi_aware():
-    _u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # this thread works in real pixels, whatever the scaling
-
-
-def _cloaked(hwnd):
-    v = ctypes.c_int(0)
-    ctypes.windll.dwmapi.DwmGetWindowAttribute(_wt.HWND(hwnd), 14, ctypes.byref(v), 4)  # DWMWA_CLOAKED: hidden store apps
-    return bool(v.value)
-
-
-def _title(hwnd):
-    n = _u32.GetWindowTextLengthW(hwnd)
-    buf = ctypes.create_unicode_buffer(n + 1)
-    _u32.GetWindowTextW(hwnd, buf, n + 1)
-    return buf.value
-
-
-def pc_windows():
-    """Windows you could move to the deck: the ones on the taskbar, frontmost first."""
-    icons = {exe: f"https://api.iconify.design/{name}.svg" for exe, name in APP_ICONS.items()}
-    icons.update({p["window"].lower(): p["icon"] for p in PC_PADS if p.get("window") and p.get("icon")})
-    found = []
-
-    def each(hwnd, _):
-        if _u32.IsWindowVisible(hwnd) and _u32.GetWindowTextLengthW(hwnd) and not _u32.GetWindow(hwnd, 4) \
-                and not (_u32.GetWindowLongW(hwnd, -20) & 0x80) and not _cloaked(hwnd):
-            exe = _exe_of(hwnd)
-            if exe and exe not in SKIP_EXES:
-                found.append({"id": hwnd, "app": APP_NAMES.get(exe, exe.removesuffix(".exe").capitalize()),
-                              "title": _title(hwnd), "icon": icons.get(exe, ""), "min": bool(_u32.IsIconic(hwnd))})
-        return True
-    _u32.EnumWindows(_EnumProc(each), 0)
-    return found
-
-
-def _save_park():
-    p, r = PARK["place"], PARK["rect"]
-    PARK_FILE.write_text(json.dumps({"hwnd": PARK["hwnd"], "exe": PARK["exe"], "show": p.showCmd, "flags": p.flags,
-                                     "min": [p.ptMin.x, p.ptMin.y], "max": [p.ptMax.x, p.ptMax.y],
-                                     "rc": [p.rc.left, p.rc.top, p.rc.right, p.rc.bottom],
-                                     "rect": [r.left, r.top, r.right, r.bottom], "topmost": PARK["topmost"]}), encoding="utf-8")
-
-
-# shortcut: moving a window waits for its app, so a frozen ("Not responding") app holds up this page (only this page)
-# until it recovers; use SWP_ASYNCWINDOWPOS if that ever matters
-def park(hwnd):
-    """Moves a window to the deck. Call with PARK_LOCK held."""
-    _dpi_aware()
-    if PARK["hwnd"] == hwnd:
-        return
-    unpark()
-    place, rect = _Placement(), _wt.RECT()
-    place.length = ctypes.sizeof(_Placement)
-    _u32.GetWindowPlacement(hwnd, ctypes.byref(place))
-    _u32.GetWindowRect(hwnd, ctypes.byref(rect))  # a snapped window's real spot (its placement holds its pre-snap size)
-    PARK.update(hwnd=hwnd, place=place, rect=rect, exe=_exe_of(hwnd), topmost=bool(_u32.GetWindowLongW(hwnd, -20) & 0x8),
-                left=time.monotonic())
-    _save_park()  # written first: if anything below goes wrong, the next start still puts it back
-    was_front = _u32.GetForegroundWindow() == hwnd
-    scale = (_u32.GetDpiForWindow(hwnd) or 96) / 96
-    w, h = round(PARK_W * scale), round(PARK_H * scale)
-    right = _u32.GetSystemMetrics(76) + _u32.GetSystemMetrics(78)  # right edge of all screens
-    # shortcut: parks against the right edge of all screens at y=40; a screen further right sitting lower would show it
-    to = _Placement.from_buffer_copy(place)
-    to.showCmd, to.flags = 4, 0  # SW_SHOWNOACTIVATE: normal size (not maximised), without taking focus
-    to.rc = _wt.RECT(right - 1, 40, right - 1 + w, 40 + h)
-    _u32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x13)  # always on top first (so its pixel isn't covered), while still where it was
-    _u32.SetWindowPlacement(hwnd, ctypes.byref(to))  # un-minimised straight into the parking spot: it never shows on screen
-    _u32.SetWindowPos(hwnd, -1, right - 1, 40, w, h, 0x10)  # exact spot, whatever the taskbar's side
-    if was_front:  # typing must never go into a window you can't see: the next window gets the keyboard
-        nxt = next((x["id"] for x in pc_windows() if x["id"] != hwnd and not x["min"]), None)
-        if nxt:
-            to_front(nxt)
-    PARK["was_front"] = _u32.GetForegroundWindow() == hwnd
-
-
-def unpark(show=False):
-    """Puts the parked window back where it was, without taking the keyboard from what you're using. With show
-    (you switched to it on the PC), it opens even if it had been minimised. Call with PARK_LOCK held."""
-    hwnd, place, rect = PARK["hwnd"], PARK["place"], PARK.get("rect")
-    PARK.update(hwnd=None, place=None)
-    if hwnd and _u32.IsWindow(hwnd):
-        _dpi_aware()
-        if not PARK.get("topmost"):
-            _u32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x13)  # no longer always on top
-        normal = place.showCmd not in (2, 3, 6, 7)  # was neither minimised nor maximised
-        place = _Placement.from_buffer_copy(place)
-        if show and not normal and place.showCmd != 3:  # was minimised: open it at its last size (maximised if it was)
-            place.showCmd = 3 if place.flags & 2 else 1  # WPF_RESTORETOMAXIMIZED -> SW_SHOWMAXIMIZED, else SW_SHOWNORMAL
-        elif not show:  # the deck sent it back: don't steal focus (a window that can't take it flashes, a fake ping)
-            # shortcut: a maximised window still takes focus (Windows has no "maximise quietly")
-            place.showCmd = {1: 4, 2: 7, 6: 7}.get(place.showCmd, place.showCmd)  # SW_SHOWNOACTIVATE, SW_SHOWMINNOACTIVE
-        _u32.SetWindowPlacement(hwnd, ctypes.byref(place))
-        if normal and rect:  # back to its exact spot, snapped or not
-            _u32.SetWindowPos(hwnd, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, 0x14 | (0 if show else 0x10))
-    PARK_FILE.unlink(missing_ok=True)
-
-
-def unpark_left_over():
-    """After a crash: put back a window that was still parked (if that window is still the same program's)."""
-    try:
-        d = json.loads(PARK_FILE.read_text(encoding="utf-8"))
-        p = _Placement(); p.length = ctypes.sizeof(_Placement)
-        p.showCmd, p.flags = d["show"], d["flags"]
-        p.ptMin, p.ptMax, p.rc = _wt.POINT(*d["min"]), _wt.POINT(*d["max"]), _wt.RECT(*d["rc"])
-        rect, hwnd, exe, topmost = _wt.RECT(*d["rect"]), int(d["hwnd"]), d["exe"], bool(d["topmost"])
-    except (OSError, ValueError, KeyError, TypeError):
-        PARK_FILE.unlink(missing_ok=True)
-        return
-    if not _u32.IsWindow(hwnd) or _exe_of(hwnd) != exe:  # gone (after a restart, its number may now be another window's)
-        PARK_FILE.unlink(missing_ok=True)
-        return
-    with PARK_LOCK:
-        PARK.update(hwnd=hwnd, place=p, rect=rect, topmost=topmost)
-        unpark()
-
-
-def park_check():
-    """Sends the window back when it becomes the active window on the PC (you clicked it on the taskbar or Alt-Tabbed
-    to it, or Windows handed it the keyboard after you closed something: either way you should see it), or a minute
-    after the deck stopped watching."""
-    with PARK_LOCK:
-        hwnd = PARK["hwnd"]
-        if not hwnd:
-            return
-        front = _u32.GetForegroundWindow() == hwnd
-        if not _u32.IsWindow(hwnd):
-            PARK.update(hwnd=None, place=None); PARK_FILE.unlink(missing_ok=True)  # it was closed
-        elif front and not PARK["was_front"]:
-            unpark(show=True)
-        elif not PARK["watchers"] and time.monotonic() - PARK["left"] > 60:
-            unpark()
-        else:
-            PARK["was_front"] = front
-
-
-def park_watch_loop():
-    while True:
-        time.sleep(1)
-        try:
-            park_check()
-        except Exception as e:  # one bad moment must not stop windows coming back for the rest of the run
-            print(f"Window check failed: {type(e).__name__}")
-
-
-def grab(hwnd):
-    """A picture of the window, even while it's covered (but not while minimised)."""
-    r = _wt.RECT()
-    _u32.GetWindowRect(hwnd, ctypes.byref(r))
-    w, h = r.right - r.left, r.bottom - r.top
-    if w <= 0 or h <= 0:
-        return None
-    wdc = _u32.GetWindowDC(hwnd)
-    mdc = _g32.CreateCompatibleDC(wdc)
-    bmp = _g32.CreateCompatibleBitmap(wdc, w, h)
-    old = _g32.SelectObject(mdc, bmp)
-    try:
-        _u32.PrintWindow(hwnd, mdc, 2)  # PW_RENDERFULLCONTENT: works for Chromium and other GPU-drawn apps
-        buf = ctypes.create_string_buffer(w * h * 4)
-        _g32.GetBitmapBits(bmp, w * h * 4, buf)
-    finally:
-        _g32.SelectObject(mdc, old); _g32.DeleteObject(bmp); _g32.DeleteDC(mdc); _u32.ReleaseDC(hwnd, wdc)
-    return Image.frombuffer("RGBX", (w, h), buf, "raw", "BGRX", 0, 1).convert("RGB")
-
-
 class Deck(BaseHTTPRequestHandler):
     timeout = 15  # seconds to send the request; idle or stuck connections are closed
     def _authorized(self, query):
@@ -1031,7 +824,7 @@ class Deck(BaseHTTPRequestHandler):
 
     # keep the key out of deck.log
     def log_request(self, code="-", size="-"):
-        if code == 200 and self.path.startswith(("/nowplaying", "/art", "/windows")):
+        if code == 200 and self.path.startswith(("/nowplaying", "/art")):
             return  # asked often
         if self.path.startswith("/lyrics"):
             return  # the song's name is in the address
@@ -1092,16 +885,6 @@ class Deck(BaseHTTPRequestHandler):
                 print(f"Lyrics not found: {type(e).__name__}")
                 return self._send(502, b"Lyrics site not reached")
             return self._send(200, json.dumps(answer).encode(), "application/json")
-        if url.path in ("/windows", "/window/stream") and not SETTINGS.get("pc_windows", False):
-            return self._send(403, b'The PC windows page is off. Set "pc_windows": true in settings.json, then restart the helper.')
-        if url.path == "/windows":  # what you could move to the deck, and which one is there now
-            if Image is None:
-                return self._send(501, b"Install Pillow on the PC: pip install pillow")
-            with PARK_LOCK:
-                here = PARK["hwnd"]
-            return self._send(200, json.dumps({"windows": pc_windows(), "here": here}).encode(), "application/json")
-        if url.path == "/window/stream":
-            return self._stream_window(parse_qs(url.query).get("id", [""])[0])
         if url.path == "/art":
             v = parse_qs(url.query).get("v", [""])[0]
             try:
@@ -1115,46 +898,6 @@ class Deck(BaseHTTPRequestHandler):
                 return self._send(404, b"No picture")
             return self._send(200, img, "image/png" if img[:4] == b"\x89PNG" else "image/jpeg")
         self._send(404, b"Not found")
-
-    def _stream_window(self, wid):
-        """Moves the window to the deck and sends it as a live picture (MJPEG): a new frame only when it changed,
-        at most 4 a second, so a still window costs nothing on the Wi-Fi."""
-        if Image is None:
-            return self._send(501, b"Install Pillow on the PC: pip install pillow")
-        hwnd = int(wid) if wid.isdigit() else 0
-        if not any(w["id"] == hwnd for w in pc_windows()):  # only real taskbar windows, never anything else
-            return self._send(404, b"That window is gone")
-        with PARK_LOCK:
-            park(hwnd)
-            PARK["watchers"] += 1
-        _dpi_aware()
-        self.close_connection = True
-        last, sent = None, 0.0
-        try:
-            self.send_response(200)
-            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(b"--frame\r\n")
-            while PARK["hwnd"] == hwnd:
-                t = time.monotonic()
-                img = grab(hwnd)
-                look = img and img.reduce(8).tobytes()  # 8x8 averages: catches new text, not a stray pixel
-                if img and (look != last or t - sent > 20):  # resent every 20 s, so a dropped deck is noticed
-                    out = io.BytesIO()
-                    img.save(out, "JPEG", quality=72)
-                    # each frame ends with the next boundary: browsers only show a frame once that arrives
-                    self.wfile.write(b"Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % out.tell()
-                                     + out.getvalue() + b"\r\n--frame\r\n")
-                    self.wfile.flush()
-                    last, sent = look, t
-                time.sleep(max(0.05, 0.25 - (time.monotonic() - t)))
-        except OSError:
-            pass  # the deck left the page or the Wi-Fi dropped
-        finally:
-            with PARK_LOCK:
-                PARK["watchers"] -= 1
-                PARK["left"] = time.monotonic()
 
     def do_POST(self):
         url = urlparse(self.path)
@@ -1186,10 +929,6 @@ class Deck(BaseHTTPRequestHandler):
                     proc.stdin.write(cmd + "\n"); proc.stdin.flush()
             except (AttributeError, OSError):
                 return self._send(503, b"Now playing isn't running")
-            return self._send(204)
-        if url.path == "/window/back":  # the deck's "Send back": the window returns to where it was on the PC
-            with PARK_LOCK:
-                unpark()
             return self._send(204)
         if url.path.startswith("/ping/"):  # an app or script asking for a pad's ping (?clear=1 takes it off)
             pad = url.path.removeprefix("/ping/")
@@ -1244,14 +983,8 @@ if __name__ == "__main__":
     if SETTINGS.get("claude_usage", True):
         threading.Thread(target=usage_loop, daemon=True).start()
     threading.Thread(target=shell_hook_loop, daemon=True).start()
-    unpark_left_over()
-    threading.Thread(target=park_watch_loop, daemon=True).start()
     if SETTINGS.get("now_playing", True):
         threading.Thread(target=now_playing_loop, daemon=True).start()
         if SP_ID and SP_TOKEN_FILE.exists():
             threading.Thread(target=spotify_loop, daemon=True).start()
-    try:
-        ThreadingHTTPServer(("0.0.0.0", PORT), Deck).serve_forever()
-    finally:  # Ctrl+C or a crash: a parked window goes back (if the helper is killed, the next start does it)
-        with PARK_LOCK:
-            unpark()
+    ThreadingHTTPServer(("0.0.0.0", PORT), Deck).serve_forever()

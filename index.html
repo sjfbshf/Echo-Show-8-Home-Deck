@@ -41,7 +41,7 @@
     padding: 32px;
     overflow: hidden;
     -webkit-user-select: none; user-select: none;
-    touch-action: none;  /* nothing scrolls here: sideways swipes are the deck's own (lyrics, PC windows) */
+    touch-action: none;  /* nothing scrolls here: sideways swipes are the deck's own (lyrics) */
   }
 
   /* trays: a sunken plate holding a 2x2 block of keys */
@@ -319,12 +319,6 @@
   body.creation .usage .old { grid-column: 1 / 3; min-height: 0; }  /* "Last checked ...": only when stale */
   body.creation .usage .old:empty { display: none; }
 
-  /* a slim handle on the right edge: tap it (or swipe left anywhere) for the PC windows page */
-  .edge[hidden] { display: none; }
-  .edge { position: absolute; right: 0; top: 226px; width: 34px; height: 120px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .edge::after { content: ""; width: 6px; height: 72px; border-radius: 3px; background: rgba(160,190,230,.28); }
-  .edge:active::after { background: var(--accent); }
-
   @media (prefers-reduced-motion: reduce) { .pad, .key, .minute i, .status, .sky * { transition: none; animation: none; } }
 </style>
 </head>
@@ -338,7 +332,6 @@
   <img class="hands" src="creation-hands.jpg" alt="">
   <video class="apple" id="apple" muted loop playsinline preload="auto" poster="creation-apple.jpg"></video>
 </div>
-<div class="edge" id="edge" role="button" aria-label="PC windows"></div>
 
 <div class="tray echo" id="left" aria-label="On this screen"></div>
 <div class="tray pc" id="right" aria-label="On my PC"></div>
@@ -679,11 +672,6 @@
   var SKIP = ".keys, .np-seek, .hud-back, .hud-dots";
   onSwipe(hud, function (d) { setLyr(d < 0); }, SKIP);
   onSwipe(mediaEl, function (d) { if (d < 0) openHud(true); }, SKIP);  // swipe left on the music card: straight to the lyrics
-  // swipe left anywhere else on the deck (or tap the handle on the right edge): the PC windows page
-  if (DECK.windows) {  // only with "pc_windows": true in settings.json
-    onSwipe(document.body, function (d) { if (d < 0) location.href = "window.html"; }, SKIP + ", .media, .hud");
-    document.getElementById("edge").onclick = function () { location.href = "window.html"; };
-  } else document.getElementById("edge").hidden = true;
   hud.addEventListener("click", function (e) { if (e.target === hud || e.target === document.getElementById("hudBg")) closeHud(); });
   loadNow(); setInterval(loadNow, 1000); setInterval(drawNow, 250);
 
