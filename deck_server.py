@@ -24,7 +24,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -199,6 +199,7 @@ def clear_ping(pad, rec=None):  # call with PING_LOCK held; with rec, only if th
         del PINGS[pad]
         CLEARED[pad] = time.monotonic()
         _listen()
+        add_event("seen", app=pad)  # you've seen it: the deck's island lets that app's notes go
 
 
 def live_pings():  # call with PING_LOCK held
@@ -433,8 +434,14 @@ def refresh_usage():
     if out["credits"] is not None:  # a prepaid balance, a spending cap and auto-reload, when the account has them
         out["credits"].update(balance=spend.get("balance"), cap=spend.get("cap"), auto_reload=spend.get("auto_reload"))
     tmp = DATA / "usage.json.tmp"  # written aside, then swapped in whole, so /usage never reads half a file
+    try:
+        old = json.loads((DATA / "usage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = None  # no earlier numbers (first run): nothing to compare, so no island warnings
     tmp.write_text(json.dumps(out), encoding="utf-8")
     os.replace(tmp, DATA / "usage.json")
+    if isinstance(old, dict):
+        usage_events(old, out)
     with USAGE_CHANGED:  # wake the live links to the deck
         USAGE_VER[0] += 1
         USAGE_CHANGED.notify_all()
@@ -816,6 +823,149 @@ def lyrics_for(artist, title, length):
     return answer
 
 
+# The deck's island: things worth a glance, sent the moment they happen over a live link (/events). Only real
+# sources: the apps' own hooks, Claude's usage, the Downloads folder and GitHub (through the signed-in gh tool).
+EVENTS = []  # newest last, the last 40; keys starting with "_" stay on the PC
+EVENTS_CHANGED = threading.Condition()
+BOOT = secrets.token_hex(3)  # event ids are "BOOT.n", so a deck that saw ids from the helper's last run starts fresh
+_EVENT_NO = iter(range(1, 10**12))
+APP_LABELS = {"claude": "Claude", "terminal": "Claude Code", "chatgpt": "Codex"}
+
+
+ISLAND = SETTINGS.get("dynamic_island", True)
+
+
+def add_event(kind, **fields):
+    e = {"n": 0, "at": time.time(), "kind": kind, **fields}
+    if not ISLAND:
+        return e  # the island is off: nothing kept, nothing sent
+    with EVENTS_CHANGED:
+        e["n"] = next(_EVENT_NO)
+        e["id"] = f"{BOOT}.{e['n']}"  # what the deck's buttons send back, so a restarted helper can't mistake it
+        EVENTS.append(e)
+        del EVENTS[:-40]
+        EVENTS_CHANGED.notify_all()
+    return e
+
+
+def ping_event(pad, hook):
+    """A hook's ping as an island event: "Stop" = done, "Notification" = it needs you (a permission prompt).
+    Claude also notifies after a minute of waiting for your reply; that one adds nothing to the "done" before it."""
+    msg = str(hook.get("message") or "")[:160]
+    who = {"app": pad, "label": APP_LABELS.get(pad, pad.capitalize()), "project": str(hook.get("project") or "")[:60],
+           "session": str(hook.get("session") or "")[:40]}
+    if not hook.get("event") and pad != "chatgpt":  # no hook said what happened (Codex's notify only ever means done)
+        return add_event("ping", **who)
+    if hook.get("event") == "Notification":
+        if "waiting for your input" in msg.lower():
+            return None
+        return add_event("ask", msg=msg, **who)
+    return add_event("done", **who)
+
+
+def usage_events(old, new):
+    """Warnings as a limit passes 80, 90 and 100%, and a note when a limit that was 50% or more resets."""
+    for key, name in (("five_hour", "5-hour"), ("weekly", "Weekly")):
+        a, b = (old or {}).get(key) or {}, (new or {}).get(key) or {}
+        if not a or not b or a.get("percent") is None or b.get("percent") is None:
+            continue  # one of the two readings is missing: nothing to compare
+        pa, pb = a.get("percent") or 0, b.get("percent") or 0
+        hit = next((t for t in (100, 90, 80) if pb >= t > pa), None)
+        if hit:
+            add_event("usage", limit=name, percent=round(pb), resets_at=b.get("resets_at"))
+        elif pa >= 50 and pb < pa - 30 and a.get("resets_at") != b.get("resets_at"):
+            add_event("reset", limit=name, percent=round(pb), resets_at=b.get("resets_at"))
+
+
+PARTIAL = (".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload", ".!ut")
+
+
+def downloads_loop():
+    """A finished download in Downloads. Browsers write to a temporary name and rename it when done, and a file only
+    counts once its size has held still between two looks (3 s apart), so one being copied in isn't announced early."""
+    folder = Path.home() / "Downloads"
+
+    def look():  # name -> (size, modified): a file overwritten with the same name shows as changed
+        try:
+            return {e.name: (e.stat().st_size, e.stat().st_mtime_ns) for e in os.scandir(folder) if e.is_file()
+                    and not e.name.lower().endswith(PARTIAL) and not e.name.startswith((".", "~$", "desktop.ini"))}
+        except OSError:
+            return None
+    known = look()
+    while known is None:  # Downloads not there yet (OneDrive starting): what's there when it appears isn't new
+        time.sleep(30)
+        known = look()
+    waiting = {}  # name -> [(size, modified), looks it has held still]
+    while True:
+        time.sleep(3)
+        now = look()
+        if now is None:
+            continue
+        for name, sig in now.items():
+            if known.get(name) == sig:
+                continue
+            w = waiting.get(name)
+            if w and w[0] == sig:
+                w[1] += 1
+                if w[1] >= 2:  # unchanged for two looks (6 s): finished, not a copy that paused
+                    known[name] = sig
+                    del waiting[name]
+                    add_event("download", name=name, size=sig[0], _path=str(folder / name))
+            else:
+                waiting[name] = [sig, 0]
+        known = {n: s for n, s in known.items() if n in now}  # deleted, so the same name downloaded again counts
+        waiting = {n: s for n, s in waiting.items() if n in now}
+
+
+GH_KINDS = {"PullRequest": "Pull request", "Issue": "Issue", "CheckSuite": "Workflow run", "Release": "Release",
+            "Discussion": "Discussion", "Commit": "Commit", "WorkflowRun": "Workflow run"}
+GH_WHY = {"review_requested": "Review requested", "mention": "You were mentioned", "assign": "Assigned to you",
+          "ci_activity": "Workflow run", "comment": "New comment", "state_change": "Status changed", "author": "Activity"}
+
+
+def gh_page(item):
+    """The github.com page for a notification (the API gives its API address)."""
+    repo = item.get("repo") or ""
+    api = item.get("url") or ""
+    m = re.match(r"https://api\.github\.com/repos/([^/]+/[^/]+)/(pulls|issues|commits)/(\w+)$", api)
+    if m:
+        page = {"pulls": "pull", "issues": "issues", "commits": "commit"}[m[2]]
+        return f"https://github.com/{m[1]}/{page}/{m[3]}"
+    if item.get("type") in ("CheckSuite", "WorkflowRun"):
+        return f"https://github.com/{repo}/actions"
+    return f"https://github.com/{repo}" if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else "https://github.com/notifications"
+
+
+def github_loop():
+    """New unread GitHub notifications, every 2 min, through gh (already signed in on this PC). The first look only
+    remembers what's there, so old ones aren't announced."""
+    gh = shutil.which("gh")
+    if not gh:
+        return
+    jq = "[.[] | {id, reason, updated_at, title: .subject.title, type: .subject.type, url: .subject.url, repo: .repository.full_name}]"
+    seen, since = None, None
+    while True:
+        looked = datetime.now(timezone.utc)
+        try:
+            r = subprocess.run([gh, "api", "notifications", "--jq", jq], capture_output=True, text=True, timeout=30,
+                               creationflags=0x08000000)  # CREATE_NO_WINDOW
+            items = json.loads(r.stdout) if r.returncode == 0 else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            items = None
+        if isinstance(items, list):
+            keys = {(i.get("id"), i.get("updated_at")) for i in items}
+            for i in items if seen is not None else []:
+                # new activity only: an old thread that moved up the list (others were read) has an old time
+                if (i.get("id"), i.get("updated_at")) not in seen and str(i.get("updated_at") or "") >= since:
+                    add_event("github", what=GH_WHY.get(i.get("reason")) or GH_KINDS.get(i.get("type"), "Notification"),
+                              title=str(i.get("title") or "")[:140], repo=str(i.get("repo") or ""), _url=gh_page(i))
+            seen = (seen or set()) | keys
+            if len(seen) > 2000:
+                seen = keys
+            since = (looked - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")  # GitHub's own time format
+        time.sleep(120)
+
+
 class Deck(BaseHTTPRequestHandler):
     timeout = 15  # seconds to send the request; idle or stuck connections are closed
     def _authorized(self, query):
@@ -870,6 +1020,10 @@ class Deck(BaseHTTPRequestHandler):
                     self.wfile.flush()
             except OSError:
                 return  # the deck went to another page or the Wi-Fi dropped; it reconnects by itself
+        if url.path == "/events":  # the island's live link: each event once, as it happens
+            if not ISLAND:
+                return self._send(404, b"The island is off")
+            return self._events(self.headers.get("Last-Event-ID") or parse_qs(url.query).get("since", [""])[0])
         if url.path == "/usagehistory":  # only the usage screen asks for this (it's the biggest answer here)
             f = DATA / "usage-history.json"
             return self._send(200, f.read_bytes() if f.exists() else b"[]", "application/json")
@@ -898,6 +1052,33 @@ class Deck(BaseHTTPRequestHandler):
                 return self._send(404, b"No picture")
             return self._send(200, img, "image/png" if img[:4] == b"\x89PNG" else "image/jpeg")
         self._send(404, b"Not found")
+
+    def _events(self, since):
+        """Sends events after `since` ("BOOT.n", the last one this deck saw). A deck that saw none from this run of
+        the helper gets the last 90 seconds' worth, so a page opened just after something happened still hears it."""
+        boot, _, n = since.partition(".")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.close_connection = True
+        with EVENTS_CHANGED:
+            last = int(n) if boot == BOOT and n.isdigit() else max((e["n"] for e in EVENTS if time.time() - e["at"] >= 90), default=0)
+        try:
+            self.wfile.write(b"retry: 3000\n\n")
+            while True:
+                with EVENTS_CHANGED:
+                    EVENTS_CHANGED.wait_for(lambda: EVENTS and EVENTS[-1]["n"] > last, timeout=25)
+                    new = [e for e in EVENTS if e["n"] > last]
+                for e in new:
+                    last = e["n"]
+                    show = {k: v for k, v in e.items() if not k.startswith("_")}
+                    self.wfile.write(f"id: {BOOT}.{last}\ndata: {json.dumps(show)}\n\n".encode())
+                if not new:
+                    self.wfile.write(b"event: beat\ndata: {}\n\n")  # so a dropped link is noticed on both ends
+                self.wfile.flush()
+        except OSError:
+            return  # the deck went to another page or the Wi-Fi dropped; it reconnects by itself
 
     def do_POST(self):
         url = urlparse(self.path)
@@ -930,15 +1111,39 @@ class Deck(BaseHTTPRequestHandler):
             except (AttributeError, OSError):
                 return self._send(503, b"Now playing isn't running")
             return self._send(204)
+        if url.path == "/island/open":  # the island's "Show on PC": a download in Explorer, or a GitHub page
+            boot, _, n = parse_qs(url.query).get("id", [""])[0].partition(".")
+            if boot != BOOT or not n.isdigit():
+                return self._send(404, b"That's from before the helper restarted")
+            n = int(n)
+            with EVENTS_CHANGED:  # only what the helper itself recorded, never a path or address from the deck
+                e = next((x for x in EVENTS if x["n"] == n), {})
+            path, page = e.get("_path"), e.get("_url", "")
+            if path and os.path.isfile(path):
+                subprocess.Popen(["explorer", "/select," + path])
+            elif page.startswith("https://github.com/"):
+                os.startfile(page)
+            else:
+                return self._send(404, b"Nothing to show")
+            return self._send(204)
         if url.path.startswith("/ping/"):  # an app or script asking for a pad's ping (?clear=1 takes it off)
             pad = url.path.removeprefix("/ping/")
             if pad not in ACTIONS:
                 return self._send(404, b"Unknown pad")
+            hook = {}
+            if not parse_qs(url.query).get("clear"):  # ping_deck.py passes what the hook said (done, or needs you)
+                try:
+                    size = int(self.headers.get("Content-Length") or 0)
+                    hook = json.loads(self.rfile.read(size)) if 0 < size <= 4096 else {}
+                except (ValueError, OSError):
+                    hook = {}
+                hook = hook if isinstance(hook, dict) else {}
             with PING_LOCK:  # checked and set in one step, so opening the app at that moment can't be undone
                 if parse_qs(url.query).get("clear"):
                     clear_ping(pad)
                 else:  # always kept: one app (Claude) holds many chats, so "it's in front" doesn't mean you saw this one
                     set_ping(pad)
+                    ping_event(pad, hook)
             if pad in ("claude", "terminal") and not parse_qs(url.query).get("clear"):
                 USAGE_NOW.set()  # a Claude chat finished, so its usage just changed
             return self._send(204)
@@ -983,6 +1188,9 @@ if __name__ == "__main__":
     if SETTINGS.get("claude_usage", True):
         threading.Thread(target=usage_loop, daemon=True).start()
     threading.Thread(target=shell_hook_loop, daemon=True).start()
+    if SETTINGS.get("dynamic_island", True):
+        threading.Thread(target=downloads_loop, daemon=True).start()
+        threading.Thread(target=github_loop, daemon=True).start()
     if SETTINGS.get("now_playing", True):
         threading.Thread(target=now_playing_loop, daemon=True).start()
         if SP_ID and SP_TOKEN_FILE.exists():

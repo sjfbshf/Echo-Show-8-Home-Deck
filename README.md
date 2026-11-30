@@ -9,6 +9,7 @@ Turn an Echo Show 8 (or any Android tablet) into a touch control desk for your h
 - **Middle: Claude usage.** Your 5-hour and weekly Claude plan usage, and when each one resets. Tap it for the full picture: every limit (model-specific ones appear when your plan has them), a 7-day chart, where this week's usage went, and usage credits. This is optional.
 - **Bottom: a clock, and what your PC is playing.** Tap the clock for **Hearth**, a cozy full-screen clock: light that follows the day, drifting embers, an analog clock, and the sun's (or moon's) path across today's sky. The cover picture, title and a progress line, with play/pause and 10-second skips. Tap the line to jump. Swipe left on the music card for the **lyrics**: the line being sung lights up and stays in view.
 - **Behind it all: a slowly turning galaxy.** Set `"home_background": "creation"` for two hands reaching in on black with a dewy apple turning between them (the keys, clock and usage panel go clear so it shows through; the music card stays as it is), or `"plain"` for the old plain background.
+- **The island** (with the creation background): when something worth a glance happens, the apple in the middle sinks into a dark drop that springs out into a pill: Claude Code or Codex finished, Claude needs your OK, a usage limit passing 80/90/100% (or resetting), a finished download, a GitHub notification, a calendar event about to start, the timer's last minute, or the PC out of reach. Tap it for details and a button to act on it. Idle, the deck looks exactly as before.
 - **"Alexa, open sesame"** brings the deck back from the Alexa screen (Echo only, optional).
 
 | Weather | Calendar | Timer & alarm |
@@ -38,6 +39,7 @@ Turn an Echo Show 8 (or any Android tablet) into a touch control desk for your h
    - `claude_usage`: `false` hides the Claude usage panel.
    - `now_playing`: `false` stops the PC helper reading what's playing.
    - `home_background`: `"galaxy"` (the default), `"creation"` (the hands and the turning apple), or `"plain"` (a still, plain background).
+   - `dynamic_island`: `false` turns the island off (see below). It's on unless you turn it off.
    - `spotify_client_id`: optional, see *Spotify* below.
    - `adb`: the full path to `adb.exe`, if it isn't on your PATH.
 3. **Choose your PC apps** in `pads.json`.
@@ -124,6 +126,18 @@ Pads already ping when their app flashes its taskbar button. For exact "done" an
 
 A ping clears when you switch to that app or tap its pad. If the app was already in front (one Claude app holds many chats), it clears once you type or click in it.
 
+### The island
+
+The island lives with the creation background (`"home_background": "creation"`): it grows out of the apple, and with the other backgrounds the usage card fills that spot. It only ever shows real things:
+
+- **Claude Code and Codex:** "finished" and "needs you" (a permission prompt) come from the same hooks as the pings above; `ping_deck.py` passes along which one it was and the project's folder name. A note goes away by itself once you open that app on the PC.
+- **Claude usage:** a warning as the 5-hour or weekly limit passes 80, 90 and 100%, and a note when one that was over half used resets.
+- **Downloads:** a file that lands in your Downloads folder, once the browser has finished it. **Show on PC** opens Explorer with the file selected.
+- **GitHub:** new unread notifications (reviews, mentions, failed workflow runs if GitHub notifies you of those), checked every 2 minutes through the [GitHub CLI](https://cli.github.com/) if it's installed and signed in (`gh auth login`). **Open on PC** opens the page in your browser.
+- **On the deck itself:** a calendar event (one with a time) starting within 15 minutes, the timer's last minute, and the PC being out of reach for 20 seconds.
+
+Tap the pill for more; tap anywhere else to fold it. Something urgent (Claude needs you, the PC is gone) takes over at once; anything else waits its turn. To turn it off, set `"dynamic_island": false` in `settings.json`, restart the helper and run `python sync_echo.py`.
+
 ### "Alexa, open sesame" (Echo only, optional)
 
 On a rooted Echo Show, Alexa won't open apps. `echo-app/` is a tiny Android accessibility service that watches only Alexa's own screen. When your newest request reads "open sesame", it closes Alexa and brings Fully back to the front.
@@ -156,6 +170,7 @@ To turn it off, run `adb uninstall com.homedeck.opensesame`.
 - The screen talks to the PC over plain HTTP on your home network, so only use it on a Wi-Fi you trust, and allow the helper on **private** networks only.
 - The key is also saved on the screen (in `config.js`, in Fully's folder).
 - The pages load fonts from Google Fonts and logos from Iconify, so those services see your IP address when a page opens.
+- The island's Downloads and GitHub watchers only read: file names and sizes in Downloads, and your GitHub notification list through `gh`. Its buttons can only open a file or page the helper itself recorded, never one the deck names.
 - For Spotify songs read from the window title, the PC helper sends the artist and song name to Deezer's and Apple's music search to find the cover.
 - For lyrics, the PC helper sends the artist, song name and length to LRCLIB.
 - This project isn't made by or connected to Amazon, Anthropic, Google or Fully Kiosk. Logos are loaded from Iconify, and they belong to their owners.
