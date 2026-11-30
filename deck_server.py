@@ -987,11 +987,7 @@ def park_check():
         if not _u32.IsWindow(hwnd):
             PARK.update(hwnd=None, place=None); PARK_FILE.unlink(missing_ok=True)  # it was closed
         elif front and not PARK["was_front"]:
-            before, until = PARK.get("grace") or (0, 0)
-            if time.monotonic() < until:  # it took the focus because of a tap on the deck, not because you switched to it
-                hand_back(before)
-            if _u32.GetForegroundWindow() == hwnd:
-                unpark(show=True)
+            unpark(show=True)
         elif not PARK["watchers"] and time.monotonic() - PARK["left"] > 60:
             unpark()
         else:
@@ -1025,62 +1021,6 @@ def grab(hwnd):
     finally:
         _g32.SelectObject(mdc, old); _g32.DeleteObject(bmp); _g32.DeleteDC(mdc); _u32.ReleaseDC(hwnd, wdc)
     return Image.frombuffer("RGBX", (w, h), buf, "raw", "BGRX", 0, 1).convert("RGB")
-
-
-def _at(hwnd, fx, fy):
-    """A point given as 0..1 across the window's picture, in screen pixels."""
-    r = _wt.RECT()
-    _u32.GetWindowRect(hwnd, ctypes.byref(r))
-    return r.left + round(fx * (r.right - r.left - 1)), r.top + round(fy * (r.bottom - r.top - 1)), r
-
-
-# shortcut: assumes the app is DPI-aware (Chromium, Electron and modern apps are); an old app on a scaled screen
-# would get the click off by the scale factor. Use PhysicalToLogicalPointForPerMonitorDPI if one ever matters
-def touch_click(hwnd, fx, fy):
-    """A tap on the deck: a left click at that spot, sent straight to the window (it's off the screen, so the real
-    mouse can't reach it). Apps like Claude make themselves the active window when clicked, which would take the
-    keyboard from whatever you're using on the PC, so it's handed straight back. Call with PARK_LOCK held."""
-    _dpi_aware()
-    before = _u32.GetForegroundWindow()
-    x, y, _ = _at(hwnd, fx, fy)
-    pt = _wt.POINT(x, y)
-    _u32.ScreenToClient(hwnd, ctypes.byref(pt))
-    if pt.x < 0 or pt.y < 0:
-        return  # the frame's edge, not inside the window
-    lp = (pt.y & 0xFFFF) << 16 | (pt.x & 0xFFFF)
-    for msg, keys in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):  # WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP
-        _u32.PostMessageW(hwnd, msg, keys, lp)
-    PARK["grace"] = (before, time.monotonic() + 2)  # a slow app that takes the focus later: park_check hands it back
-    end = time.monotonic() + 0.6
-    while time.monotonic() < end:  # the window takes the focus a moment after the click, if it's going to
-        time.sleep(0.03)
-        if _u32.GetForegroundWindow() == hwnd:
-            hand_back(before)
-            break  # done: the next tap needn't wait
-    if _u32.GetForegroundWindow() == hwnd:  # couldn't hand it back (an admin window, say): rather than let your
-        unpark(show=True)                    # typing go into a window you can't see, it comes back onto the PC
-    else:
-        PARK["was_front"] = False
-
-
-def hand_back(before):
-    """Gives the keyboard back to the window you were using, if there is one."""
-    if before and before != PARK["hwnd"] and _u32.IsWindow(before):
-        to_front(before)
-
-
-def touch_scroll(hwnd, fx, fy, dx, dy):
-    """A swipe on the deck: mouse-wheel turns at that spot. dx, dy: how far the finger moved, as parts of the picture's
-    width and height (down/right positive), so the page moves with the finger. Call with PARK_LOCK held."""
-    _dpi_aware()
-    x, y, r = _at(hwnd, fx, fy)
-    lp = (y & 0xFFFF) << 16 | (x & 0xFFFF)  # wheel messages carry screen coordinates
-    v = max(-2400, min(2400, round(dy * (r.bottom - r.top) * 1.2)))  # 120 per notch, ~100 px a notch
-    h = max(-2400, min(2400, round(-dx * (r.right - r.left) * 1.2)))
-    if v:
-        _u32.PostMessageW(hwnd, 0x020A, (v & 0xFFFF) << 16, lp)  # WM_MOUSEWHEEL
-    if h:
-        _u32.PostMessageW(hwnd, 0x020E, (h & 0xFFFF) << 16, lp)  # WM_MOUSEHWHEEL
 
 
 class Deck(BaseHTTPRequestHandler):
@@ -1246,24 +1186,6 @@ class Deck(BaseHTTPRequestHandler):
                     proc.stdin.write(cmd + "\n"); proc.stdin.flush()
             except (AttributeError, OSError):
                 return self._send(503, b"Now playing isn't running")
-            return self._send(204)
-        if url.path in ("/window/click", "/window/scroll"):  # a tap or swipe on the window shown on the deck
-            if not SETTINGS.get("pc_windows", False):
-                return self._send(403, b"The PC windows page is off")
-            q = parse_qs(url.query)
-            try:
-                wid = int(q["id"][0])
-                fx, fy = (min(1.0, max(0.0, float(q[k][0]))) for k in ("x", "y"))
-                dx, dy = (max(-1.0, min(1.0, float(q.get(k, ["0"])[0]))) for k in ("dx", "dy"))
-            except (KeyError, ValueError):
-                return self._send(400, b"Bad spot")
-            with PARK_LOCK:
-                if PARK["hwnd"] != wid or not _u32.IsWindow(wid):  # only ever the window that's on the deck
-                    return self._send(409, b"That window isn't on the deck")
-                if url.path == "/window/click":
-                    touch_click(wid, fx, fy)
-                else:
-                    touch_scroll(wid, fx, fy, dx, dy)
             return self._send(204)
         if url.path == "/window/back":  # the deck's "Send back": the window returns to where it was on the PC
             with PARK_LOCK:
