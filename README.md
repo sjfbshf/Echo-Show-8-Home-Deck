@@ -103,12 +103,12 @@ The card at the bottom right shows what your PC is playing: anything that appear
 
 ### PC windows (optional)
 
-Swipe left on the deck (or tap the handle on its right edge) for a list of the windows open on your PC. Tap one and it moves onto the deck, live: handy for watching Claude work while you do something else.
+Swipe left on the deck (or tap the handle on its right edge) for a list of the windows open on your PC. Tap one and it moves onto the deck, live: handy for watching Claude work while you do something else. Tap the window on the deck to click there, and swipe it to scroll.
 
 - **Turn it on** with `"pc_windows": true` in `settings.json`, and install Pillow on the PC (`pip install pillow`). Restart the helper.
 - **Where the window goes:** apps like Claude, Chrome or Brave stop drawing while another window covers them, and a minimized window draws nothing. So the helper moves the window just past the right edge of your screen, with one pixel left showing, where it keeps drawing.
 - **It comes back** to exactly where it was when you tap **Send back to PC**, when you click it on the taskbar or Alt-Tab to it, a minute after you leave the page, or when the helper starts again after a crash.
-- **Watch only:** you can't type or click in it from the deck.
+- **Tap and scroll, no typing:** a tap clicks that spot and a swipe scrolls, both sent straight to the window, so your mouse doesn't move. Apps like Claude make themselves the active window when clicked, so the helper hands the keyboard straight back to what you were using on the PC (keys pressed in that split second could land in the deck's window). Swiping right on the window scrolls it; use **Deck** to go home.
 - **Wi-Fi:** a new picture is sent only when the window changes (at most 4 a second). A still window sends almost nothing; Claude working sent about 0.4 Mbit/s in testing.
 
 ### Spotify (optional)
@@ -164,7 +164,7 @@ To turn it off, run `adb uninstall com.homedeck.opensesame`.
 ## Safety notes
 
 - **Your private files live outside the code folder,** in `%USERPROFILE%\.homedeck\`: the deck key, the Spotify sign-in, Claude usage, the log and your `settings.json` if you put it there. So they're never uploaded with the code, and OneDrive or Dropbox don't copy them to the cloud if the code folder is synced. Never share them.
-- Anyone on your Wi-Fi who learns the key could open the listed apps, see what's playing and control it. With `pc_windows` on, they could also see any window open on your PC. That's why it's off unless you turn it on.
+- Anyone on your Wi-Fi who learns the key could open the listed apps, see what's playing and control it. With `pc_windows` on, they could also see any window open on your PC, and click and scroll in the one on the deck. That's why it's off unless you turn it on.
 - The screen talks to the PC over plain HTTP on your home network, so only use it on a Wi-Fi you trust, and allow the helper on **private** networks only.
 - The key is also saved on the screen (in `config.js`, in Fully's folder).
 - The pages load fonts from Google Fonts and logos from Iconify, so those services see your IP address when a page opens.
